@@ -22,6 +22,22 @@ const routes = [
     name: 'About',
     component: () => import('../views/AboutView.vue')
   },
+
+  // User Login
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('../views/LoginView.vue')
+  },
+
+  // Admin Login
+  {
+    path: '/admin/login',
+    name: 'AdminLogin',
+    component: () => import('../views/AdminLoginView.vue')
+  },
+
+  // Admin Dashboard
   {
     path: '/admin',
     name: 'AdminDashboard',
@@ -29,11 +45,6 @@ const routes = [
     meta: {
       requiresAdmin: true
     }
-  },
-  {
-    path: '/login',
-    name: 'Login',
-    component: () => import('../views/LoginView.vue')
   }
 ]
 
@@ -56,42 +67,34 @@ const router = createRouter({
 
 // Admin Route Protection
 router.beforeEach(async (to) => {
-
-  // Public pages do not need authentication
   if (!to.meta.requiresAdmin) {
     return true
   }
 
-  // Get JWT token
   const token = localStorage.getItem('token')
 
-  // Redirect guest to login
+  // No token: redirect to Admin Login
   if (!token) {
     return {
-      name: 'Login',
+      name: 'AdminLogin',
       query: { redirect: to.fullPath }
     }
   }
 
   try {
-    // Verify token and get user profile
-    const response = await fetch(
-      '/api/auth/me',
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
+    const response = await fetch('/api/auth/me', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`
       }
-    )
+    })
 
-    // Invalid or expired token
     if (response.status === 401) {
       localStorage.removeItem('token')
       localStorage.removeItem('user')
 
       return {
-        name: 'Login',
+        name: 'AdminLogin',
         query: { redirect: to.fullPath }
       }
     }
@@ -102,38 +105,27 @@ router.beforeEach(async (to) => {
     }
 
     const result = await response.json()
-
-    // Support both API response formats
     const userData = result.user || result.data
     const userRole = userData?.role
 
-    console.log('CURRENT USER:', userData)
-    console.log('CURRENT USER ROLE:', userRole)
-
-    // Update stored user information
     if (userData) {
       localStorage.setItem('user', JSON.stringify(userData))
     }
 
-    // Only admin can access Admin Dashboard
+    // Only Admin can enter Dashboard
     if (userRole === 'admin') {
       return true
     }
 
-    // Normal users cannot access Admin Dashboard
+    // Normal User cannot enter Admin Dashboard
     if (userRole === 'user') {
-      return {
-        name: 'Blogs'
-      }
+      return { name: 'Blogs' }
     }
 
-    // Unknown role
     localStorage.removeItem('token')
     localStorage.removeItem('user')
 
-    return {
-      name: 'Login'
-    }
+    return { name: 'AdminLogin' }
 
   } catch (error) {
     console.error('Admin authentication error:', error)

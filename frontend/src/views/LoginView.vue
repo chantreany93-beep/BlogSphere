@@ -7,114 +7,74 @@ const router = useRouter()
 
 const API_URL = '/api/auth'
 
+const isRegister = ref(false)
+
+const name = ref('')
 const email = ref('')
 const password = ref('')
-const otp = ref('')
-
-const loginMode = ref('user')
-const otpSent = ref(false)
+const confirmPassword = ref('')
 
 const loading = ref(false)
 const error = ref('')
 const success = ref('')
 
-// New user welcome screen
-const registrationComplete = ref(false)
-
-// Store login information and redirect by role
-const saveLogin = async (result) => {
-  const userData = result.user || result.data
-  const userRole = userData?.role
-
-  if (!result.token) {
-    throw new Error('Login token not found. Please try again.')
-  }
-
-  if (!userRole) {
-    throw new Error('User role not found. Please contact the administrator.')
-  }
-
-  if (loginMode.value === 'admin' && userRole !== 'admin') {
-    throw new Error('This account does not have administrator access.')
-  }
-
-  if (loginMode.value === 'user' && userRole !== 'user') {
-    throw new Error('Please use the correct login method for this account.')
-  }
-
-  localStorage.setItem('token', result.token)
-  localStorage.setItem('user', JSON.stringify(userData))
-
-  return userData
-}
-
-// USER: Send OTP
-const sendOtp = async () => {
-  loading.value = true
+// Login and Register
+const submitAuth = async () => {
   error.value = ''
   success.value = ''
 
+  if (isRegister.value && password.value !== confirmPassword.value) {
+    error.value = 'Passwords do not match.'
+    return
+  }
+
+  loading.value = true
+
   try {
-    const response = await fetch(`${API_URL}/send-otp`, {
+    const endpoint = isRegister.value ? '/register' : '/login'
+
+    const body = isRegister.value
+      ? {
+          name: name.value.trim(),
+          email: email.value.trim(),
+          password: password.value
+        }
+      : {
+          email: email.value.trim(),
+          password: password.value
+        }
+
+    const response = await fetch(`${API_URL}${endpoint}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        email: email.value.trim()
-      })
+      body: JSON.stringify(body)
     })
 
     const result = await response.json()
 
     if (!response.ok) {
-      throw new Error(result.message || 'Failed to send OTP.')
+      throw new Error(result.message || 'Authentication failed.')
     }
 
-    otpSent.value = true
-    success.value =
-      result.message || 'OTP sent successfully. Please check your email.'
-  } catch (err) {
-    error.value = err.message || 'Something went wrong.'
-  } finally {
-    loading.value = false
-  }
-}
+    const user = result.user || result.data
 
-// USER: Verify OTP
-const verifyOtp = async () => {
-  loading.value = true
-  error.value = ''
-  success.value = ''
-
-  try {
-    const response = await fetch(`${API_URL}/verify-otp`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        email: email.value.trim(),
-        otp: otp.value.trim()
-      })
-    })
-
-    const result = await response.json()
-
-    if (!response.ok) {
-      throw new Error(result.message || 'OTP verification failed.')
+    if (!result.token || !user) {
+      throw new Error('Invalid login response from server.')
     }
 
-    await saveLogin(result)
-
-    // Backend must return isNewUser: true or false
-    if (result.isNewUser === true) {
-      registrationComplete.value = true
-      success.value = ''
-      return
+    if (user.role !== 'user') {
+      throw new Error('Please use the administrator login page.')
     }
 
-    // Existing user
+    localStorage.setItem('token', result.token)
+    localStorage.setItem('user', JSON.stringify(user))
+
+    success.value = isRegister.value
+      ? 'Account created successfully!'
+      : 'Login successful!'
+
     await router.replace('/blogs')
 
   } catch (err) {
@@ -124,61 +84,22 @@ const verifyOtp = async () => {
   }
 }
 
-// New user: Continue to BlogSphere
-const exploreBlogs = () => {
-  router.replace('/blogs')
-}
+// Switch Login / Register
+const switchMode = () => {
+  isRegister.value = !isRegister.value
 
-// ADMIN: Email and Password Login
-const loginAdmin = async () => {
-  loading.value = true
-  error.value = ''
-
-  try {
-    const response = await fetch(`${API_URL}/login`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        email: email.value.trim(),
-        password: password.value
-      })
-    })
-
-    const result = await response.json()
-
-    if (!response.ok) {
-      throw new Error(result.message || 'Login failed.')
-    }
-
-    await saveLogin(result)
-    await router.replace('/admin')
-
-  } catch (err) {
-    error.value = err.message || 'Something went wrong.'
-  } finally {
-    loading.value = false
-  }
-}
-
-// Change login method
-const changeLoginMode = (mode) => {
-  loginMode.value = mode
-  otpSent.value = false
-  otp.value = ''
+  name.value = ''
+  email.value = ''
   password.value = ''
+  confirmPassword.value = ''
+
   error.value = ''
   success.value = ''
-  registrationComplete.value = false
 }
 
-// Change email before verifying OTP
-const changeEmail = () => {
-  otpSent.value = false
-  otp.value = ''
-  error.value = ''
-  success.value = ''
+// Social login - backend OAuth will be connected later
+const socialLogin = (provider) => {
+  error.value = `${provider} login is not configured yet.`
 }
 </script>
 
@@ -186,178 +107,142 @@ const changeEmail = () => {
   <div class="login-page">
     <div class="login-card">
 
-      <!-- NEW USER WELCOME SCREEN -->
-      <div v-if="registrationComplete" class="welcome-screen">
+      <div class="brand">
+        <div class="brand-logo">B</div>
+        <span>BlogSphere</span>
+      </div>
 
-        <div class="welcome-icon">
-          ✓
+      <div class="login-header">
+        <h1>
+          {{ isRegister ? 'Create your account' : 'Welcome to BlogSphere!' }}
+        </h1>
+
+        <p>
+          {{
+            isRegister
+              ? 'Join our community and start sharing your stories.'
+              : 'Sign in to continue your journey with BlogSphere.'
+          }}
+        </p>
+      </div>
+
+      <!-- Login / Register Form -->
+      <form @submit.prevent="submitAuth">
+
+        <div v-if="isRegister" class="form-group">
+          <label for="name">Full Name</label>
+
+          <input
+            id="name"
+            v-model="name"
+            type="text"
+            placeholder="Enter your full name"
+            autocomplete="name"
+            required
+          />
         </div>
 
-        <h1>Welcome to BlogSphere!</h1>
+        <div class="form-group">
+          <label for="email">Email Address</label>
 
-        <p class="welcome-description">
-          Your account has been created successfully.
+          <input
+            id="email"
+            v-model="email"
+            type="email"
+            placeholder="Enter your email"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="password">Password</label>
+
+          <input
+            id="password"
+            v-model="password"
+            type="password"
+            placeholder="Enter your password"
+            :autocomplete="isRegister ? 'new-password' : 'current-password'"
+            minlength="6"
+            required
+          />
+        </div>
+
+        <div v-if="isRegister" class="form-group">
+          <label for="confirm-password">Confirm Password</label>
+
+          <input
+            id="confirm-password"
+            v-model="confirmPassword"
+            type="password"
+            placeholder="Confirm your password"
+            autocomplete="new-password"
+            minlength="6"
+            required
+          />
+        </div>
+
+        <p v-if="error" class="error-message">
+          {{ error }}
         </p>
 
-        <div class="welcome-info">
-          <h3>Your account is ready!</h3>
-          <p>
-            Discover stories, share your ideas, and connect
-            with our community.
-          </p>
-        </div>
+        <p v-if="success" class="success-message">
+          {{ success }}
+        </p>
 
-        <button
-          type="button"
-          class="explore-button"
-          @click="exploreBlogs"
-        >
-          Explore BlogSphere →
+        <button type="submit" class="submit-button" :disabled="loading">
+          {{
+            loading
+              ? 'Please wait...'
+              : isRegister
+                ? 'Create Account'
+                : 'Sign In'
+          }}
+        </button>
+
+      </form>
+
+      <div class="divider">
+        <span>OR CONTINUE WITH</span>
+      </div>
+
+      <!-- Social Login -->
+      <div class="social-buttons">
+
+        <button type="button" disabled title="OAuth setup required">
+          <strong>G</strong> Google
+        </button>
+
+        <button type="button" disabled title="OAuth setup required">
+          <strong>GH</strong> GitHub
+        </button>
+
+        <button type="button" disabled title="OAuth setup required">
+          <strong>f</strong> Facebook
+        </button>
+
+        <button type="button" disabled title="OAuth setup required">
+          <strong>M</strong> Microsoft
         </button>
 
       </div>
 
-      <!-- LOGIN SCREEN -->
-      <template v-else>
+      <p class="switch-text">
+        {{
+          isRegister
+            ? 'Already have an account?'
+            : "Don't have an account?"
+        }}
 
-        <div class="login-header">
-          <h1>
-            {{ loginMode === 'user' ? 'Welcome to BlogSphere!' : 'Admin Login' }}
-          </h1>
+        <button type="button" @click="switchMode">
+          {{ isRegister ? 'Sign In' : 'Sign Up' }}
+        </button>
+      </p>
 
-          <p>
-            {{
-              loginMode === 'user'
-                ? 'Sign in to continue your journey with BlogSphere.'
-                : 'Sign in to your administrator account.'
-            }}
-          </p>
-        </div>
-
-        <!-- Login Method -->
-        <div class="login-tabs">
-          <button
-            type="button"
-            :class="{ active: loginMode === 'user' }"
-            @click="changeLoginMode('user')"
-          >
-            User Login
-          </button>
-
-          <button
-            type="button"
-            :class="{ active: loginMode === 'admin' }"
-            @click="changeLoginMode('admin')"
-          >
-            Admin Login
-          </button>
-        </div>
-
-        <!-- USER LOGIN -->
-        <form
-          v-if="loginMode === 'user'"
-          @submit.prevent="otpSent ? verifyOtp() : sendOtp()"
-        >
-          <div class="form-group">
-            <label for="user-email">Email Address</label>
-
-            <input
-              id="user-email"
-              v-model="email"
-              type="email"
-              placeholder="Enter your email"
-              autocomplete="email"
-              :disabled="otpSent || loading"
-              required
-            />
-          </div>
-
-          <div v-if="otpSent" class="form-group">
-            <label for="otp">Verification Code</label>
-
-            <input
-              id="otp"
-              v-model="otp"
-              type="text"
-              inputmode="numeric"
-              maxlength="6"
-              placeholder="Enter 6-digit OTP"
-              autocomplete="one-time-code"
-              required
-            />
-
-            <button
-              type="button"
-              class="text-button"
-              @click="changeEmail"
-            >
-              Change email address
-            </button>
-          </div>
-
-          <p v-if="error" class="error-message">
-            {{ error }}
-          </p>
-
-          <p v-if="success" class="success-message">
-            {{ success }}
-          </p>
-
-          <button type="submit" :disabled="loading">
-            {{
-              loading
-                ? 'Please wait...'
-                : otpSent
-                  ? 'Verify & Continue'
-                  : 'Send OTP'
-            }}
-          </button>
-        </form>
-
-        <!-- ADMIN LOGIN -->
-        <form v-else @submit.prevent="loginAdmin">
-
-          <div class="form-group">
-            <label for="admin-email">Admin Email</label>
-
-            <input
-              id="admin-email"
-              v-model="email"
-              type="email"
-              placeholder="Enter admin email"
-              autocomplete="username"
-              required
-            />
-          </div>
-
-          <div class="form-group">
-            <label for="password">Password</label>
-
-            <input
-              id="password"
-              v-model="password"
-              type="password"
-              placeholder="Enter your password"
-              autocomplete="current-password"
-              required
-            />
-          </div>
-
-          <p v-if="error" class="error-message">
-            {{ error }}
-          </p>
-
-          <button type="submit" :disabled="loading">
-            {{ loading ? 'Signing in...' : 'Admin Sign In' }}
-          </button>
-
-        </form>
-
-        <p class="login-footer">
-          Welcome to <strong>BlogSphere</strong>
-        </p>
-
-      </template>
+      <p class="login-footer">
+        Welcome to <strong>BlogSphere</strong>
+      </p>
 
     </div>
   </div>
@@ -365,7 +250,7 @@ const changeEmail = () => {
 
 <style scoped>
 .login-page {
-  min-height: 80vh;
+  min-height: 85vh;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -376,14 +261,35 @@ const changeEmail = () => {
 .login-card {
   width: 100%;
   max-width: 440px;
-  padding: 40px;
-  background: #ffffff;
+  padding: 38px;
+  background: white;
   border: 1px solid #eaecf0;
   border-radius: 16px;
   box-shadow: 0 8px 30px rgba(16, 24, 40, 0.06);
 }
 
-/* Login Header */
+.brand {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  font-size: 22px;
+  font-weight: 800;
+  color: #101828;
+}
+
+.brand-logo {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: #1554e6;
+  color: white;
+  font-size: 24px;
+}
+
 .login-header {
   text-align: center;
   margin-bottom: 28px;
@@ -392,50 +298,21 @@ const changeEmail = () => {
 .login-header h1 {
   margin: 0 0 10px;
   color: #101828;
-  font-size: 30px;
-  font-weight: 700;
+  font-size: 27px;
 }
 
 .login-header p {
   margin: 0;
   color: #667085;
-  font-size: 15px;
-}
-
-/* Login Tabs */
-.login-tabs {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 25px;
-  padding: 5px;
-  background: #f2f4f7;
-  border-radius: 10px;
-}
-
-.login-tabs button {
-  flex: 1;
-  padding: 11px 8px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #667085;
   font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
+  line-height: 1.6;
 }
 
-.login-tabs button.active {
-  background: #ffffff;
-  color: #1554e6;
-  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12);
-}
-
-/* Form */
 .form-group {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 
 .form-group label {
@@ -446,42 +323,33 @@ const changeEmail = () => {
 
 .form-group input {
   width: 100%;
-  padding: 13px 15px;
+  box-sizing: border-box;
+  padding: 13px 14px;
   border: 1px solid #d0d5dd;
-  border-radius: 10px;
+  border-radius: 9px;
   outline: none;
   font: inherit;
-  font-size: 15px;
-  box-sizing: border-box;
+  font-size: 14px;
 }
 
 .form-group input:focus {
   border-color: #1554e6;
-  box-shadow: 0 0 0 4px #dbe6fd;
+  box-shadow: 0 0 0 3px #dbe6fd;
 }
 
-.form-group input:disabled {
-  background: #f2f4f7;
-  cursor: not-allowed;
-}
-
-/* Submit Button */
-button[type="submit"],
-.explore-button {
+.submit-button {
   width: 100%;
   padding: 14px;
   border: none;
-  border-radius: 10px;
+  border-radius: 9px;
   background: #1554e6;
-  color: #ffffff;
-  font-size: 16px;
+  color: white;
+  font-size: 15px;
   font-weight: 700;
   cursor: pointer;
-  transition: background 0.2s ease;
 }
 
-button[type="submit"]:hover,
-.explore-button:hover {
+.submit-button:hover {
   background: #1145c2;
 }
 
@@ -490,88 +358,75 @@ button:disabled {
   cursor: not-allowed;
 }
 
-/* Messages */
-.text-button {
-  align-self: flex-start;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: #1554e6;
-  font-size: 13px;
-  cursor: pointer;
-}
-
 .error-message {
-  margin: 0 0 16px;
   color: #d92d20;
   font-size: 14px;
+  margin-bottom: 15px;
 }
 
 .success-message {
-  margin: 0 0 16px;
   color: #067647;
+  font-size: 14px;
+  margin-bottom: 15px;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 26px 0 20px;
+  color: #98a2b3;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #eaecf0;
+}
+
+.social-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.social-buttons button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 12px 8px;
+  border: 1px solid #d0d5dd;
+  border-radius: 9px;
+  background: white;
+  color: #344054;
+  font-size: 13px;
+}
+
+.switch-text {
+  margin-top: 25px;
+  text-align: center;
+  color: #667085;
   font-size: 14px;
 }
 
-/* Login Footer */
+.switch-text button {
+  border: none;
+  background: none;
+  color: #1554e6;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .login-footer {
   margin: 25px 0 0;
   text-align: center;
   color: #667085;
-  font-size: 14px;
-}
-
-/* New User Welcome Screen */
-.welcome-screen {
-  text-align: center;
-}
-
-.welcome-icon {
-  width: 68px;
-  height: 68px;
-  margin: 0 auto 22px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: #dcfae6;
-  color: #067647;
-  font-size: 36px;
-  font-weight: 700;
-}
-
-.welcome-screen h1 {
-  margin: 0 0 12px;
-  color: #101828;
-  font-size: 27px;
-  line-height: 1.3;
-}
-
-.welcome-description {
-  margin: 0 0 25px;
-  color: #667085;
-  font-size: 15px;
-  line-height: 1.6;
-}
-
-.welcome-info {
-  margin-bottom: 25px;
-  padding: 20px;
-  border-radius: 12px;
-  background: #f2f4f7;
-  text-align: left;
-}
-
-.welcome-info h3 {
-  margin: 0 0 8px;
-  color: #101828;
-  font-size: 16px;
-}
-
-.welcome-info p {
-  margin: 0;
-  color: #667085;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 13px;
 }
 
 @media (max-width: 480px) {

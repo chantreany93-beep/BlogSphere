@@ -1,9 +1,6 @@
 
 const User = require('../models/User')
-const Otp = require('../models/Otp')
 const jwt = require('jsonwebtoken')
-const crypto = require('crypto')
-const { sendOtpEmail } = require('../services/emailService')
 
 // Generate JWT Token
 const generateToken = (userId) => {
@@ -12,14 +9,6 @@ const generateToken = (userId) => {
     process.env.JWT_SECRET,
     { expiresIn: '7d' }
   )
-}
-
-// Generate secure OTP hash
-const hashOtp = (email, otp) => {
-  return crypto
-    .createHmac('sha256', process.env.JWT_SECRET)
-    .update(`${email}:${otp}`)
-    .digest('hex')
 }
 
 // Register User (Email + Password)
@@ -52,13 +41,17 @@ const registerUser = async (req, res) => {
     }
 
     const user = await User.create({
-      name,
+      name: name.trim(),
       email: normalizedEmail,
-      password
+      password,
+      role: 'user'
     })
+
+    const token = generateToken(user._id)
 
     return res.status(201).json({
       message: 'Registration successful',
+      token,
       user: {
         id: user._id,
         name: user.name,
@@ -77,7 +70,6 @@ const registerUser = async (req, res) => {
 }
 
 // Login User (Email + Password)
-// Admin can continue using this login method
 const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body
@@ -150,214 +142,9 @@ const getMe = async (req, res) => {
   }
 }
 
-// Send OTP to Email
-const sendOtp = async (req, res) => {
-  try {
-    const email = req.body.email?.trim().toLowerCase()
-
-    // Validate email
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({
-        message: 'Please provide a valid email address'
-      })
-    }
-
-    // Admin must use password login
-    const existingUser = await User.findOne({ email })
-
-    if (existingUser?.role === 'admin') {
-      return res.status(403).json({
-        message: 'Admin must login using email and password'
-      })
-    }
-
-    // Check existing OTP
-    const existingOtp = await Otp.findOne({ email })
-
-    // 60-second resend cooldown
-    if (
-      existingOtp &&
-      Date.now() - existingOtp.lastSentAt.getTime() < 60000
-    ) {
-      return res.status(429).json({
-        message: 'Please wait 60 seconds before requesting another OTP'
-      })
-    }
-
-    // Generate 6-digit OTP
-    const otp = crypto.randomInt(100000, 1000000).toString()
-
-    const otpHash = hashOtp(email, otp)
-
-    // Save OTP hash
-    if (existingOtp) {
-      existingOtp.otpHash = otpHash
-      existingOtp.expiresAt = new Date(Date.now() + 5 * 60 * 1000)
-      existingOtp.attempts = 0
-      existingOtp.lastSentAt = new Date()
-
-      await existingOtp.save()
-    } else {
-      await Otp.create({
-        email,
-        otpHash,
-        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
-        attempts: 0,
-        lastSentAt: new Date()
-      })
-    }
-
-    // Send OTP email
-    try {
-      await sendOtpEmail(email, otp)
-    } catch (emailError) {
-      await Otp.deleteOne({ email })
-
-      console.error('Email sending error:', emailError.message)
-
-      return res.status(502).json({
-        message: 'Failed to send verification email'
-      })
-    }
-
-    return res.status(200).json({
-      message: 'OTP sent successfully. Please check your email.'
-    })
-
-  } catch (error) {
-    console.error('Send OTP error:', error.message)
-
-    return res.status(500).json({
-      message: 'Failed to send OTP'
-    })
-  }
-}
-
-// Verify OTP and Login User
-const verifyOtp = async (req, res) => {
-  try {
-    const email = req.body.email?.trim().toLowerCase()
-    const otp = String(req.body.otp || '').trim()
-
-    // Validate input
-    if (
-      !email ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      !/^\d{6}$/.test(otp)
-    ) {
-      return res.status(400).json({
-        message: 'Please provide a valid email and 6-digit OTP'
-      })
-    }
-
-    // Find OTP record
-    const otpRecord = await Otp.findOne({ email })
-
-    if (!otpRecord) {
-      return res.status(400).json({
-        message: 'OTP not found. Please request a new OTP.'
-      })
-    }
-
-    // Check expiration
-    if (otpRecord.expiresAt.getTime() <= Date.now()) {
-      await Otp.deleteOne({ email })
-
-      return res.status(400).json({
-        message: 'OTP has expired. Please request a new OTP.'
-      })
-    }
-
-    // Maximum 5 attempts
-    if (otpRecord.attempts >= 5) {
-      await Otp.deleteOne({ email })
-
-      return res.status(429).json({
-        message: 'Too many attempts. Please request a new OTP.'
-      })
-    }
-
-    // Compare OTP hashes safely
-    const submittedHash = hashOtp(email, otp)
-
-    const isMatch = crypto.timingSafeEqual(
-      Buffer.from(submittedHash, 'hex'),
-      Buffer.from(otpRecord.otpHash, 'hex')
-    )
-
-    if (!isMatch) {
-      otpRecord.attempts += 1
-
-      await otpRecord.save()
-
-      return res.status(400).json({
-        message: 'Invalid OTP',
-        remainingAttempts: 5 - otpRecord.attempts
-      })
-    }
-
-    // Find existing user
-    let user = await User.findOne({ email })
-
-    // Admin cannot login using OTP
-    if (user?.role === 'admin') {
-      await Otp.deleteOne({ email })
-
-      return res.status(403).json({
-        message: 'Admin must login using email and password'
-      })
-    }
-
-    // Check whether this is a new user
-    const isNewUser = !user
-
-    // Create new user after successful OTP verification
-    if (isNewUser) {
-      const generatedName = email
-        .split('@')[0]
-        .replace(/[._-]/g, ' ')
-
-      user = await User.create({
-        name: generatedName,
-        email,
-        role: 'user'
-      })
-    }
-
-    // Delete OTP after successful verification
-    await Otp.deleteOne({ email })
-
-    // Generate JWT Token
-    const token = generateToken(user._id)
-
-    return res.status(200).json({
-      message: isNewUser
-        ? 'Account created successfully.'
-        : 'Login successful.',
-      isNewUser,
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role
-      }
-    })
-
-  } catch (error) {
-    console.error('Verify OTP error:', error.message)
-
-    return res.status(500).json({
-      message: 'OTP verification failed'
-    })
-  }
-}
-
 // Export Controllers
 module.exports = {
   registerUser,
   loginUser,
-  getMe,
-  sendOtp,
-  verifyOtp
+  getMe
 }
